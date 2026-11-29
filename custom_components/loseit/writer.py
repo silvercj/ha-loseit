@@ -377,6 +377,41 @@ def plan_fix(raw: bytes, entry_id: str, changes: dict[str, float]) -> Plan:
     )
 
 
+def plan_fix_many(raw: bytes, entry_ids: list[str], changes: dict[str, float]) -> Plan:
+    """Apply the same nutrient changes to several entries in one bundle."""
+    if not entry_ids:
+        raise LoseItDataError("No matching diary entries")
+    txns: list[tuple[int, Msg]] = []
+    day_delta: dict[date, float] = {}
+    first_before = first_after = None
+    for entry_id in entry_ids:
+        e = find_entry(raw, entry_id)
+        new = dict(e.nutrients)
+        new.update({k: float(v) for k, v in changes.items()})
+        txns.append(_txn(entries=[_entry(e, new)]))
+        delta = new["calories"] - max(e.nutrients["calories"], 0)
+        if delta:
+            day_delta[e.day] = day_delta.get(e.day, 0.0) + delta
+        if first_before is None:
+            first_before = e.summary()
+            first_after = Entry(**{**e.__dict__, "nutrients": new}).summary()
+    for day, delta in day_delta.items():
+        if state := day_state(raw, day):
+            txns.append(_txn(daily=_daily(state, state.food + delta)))
+    return Plan(
+        "fix_food",
+        {
+            "entries": len(entry_ids),
+            "example_before": first_before,
+            "example_after": first_after,
+            "calorie_change_total": round(sum(day_delta.values()), 1),
+        },
+        [t for _, t in txns],
+        [i for i, _ in txns],
+        entry_ids[0],
+    )
+
+
 def plan_delete(raw: bytes, entry_id: str) -> Plan:
     e = find_entry(raw, entry_id)
     txns = [_txn(entries=[_entry(e, e.nutrients, deleted=True)])]

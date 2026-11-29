@@ -626,8 +626,10 @@ def check_foods(days: list[DayTotals]) -> list[dict[str, Any]]:
             rec = found.setdefault(
                 key,
                 {"name": item.name, "brand": item.brand, "times_logged": 0, "dates": [], "problems": problems,
-                 "example": item.as_dict()},
+                 "example": item.as_dict(), "entry_ids": []},
             )
             rec["times_logged"] += 1
             rec["dates"].append(day.day.isoformat())
+            if item.entry_id:
+                rec["entry_ids"].append(item.entry_id)
     return sorted(found.values(), key=lambda r: -r["times_logged"])

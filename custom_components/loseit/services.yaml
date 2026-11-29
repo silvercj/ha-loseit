@@ -88,3 +88,29 @@ log_food:
       selector:
         date:
     confirm: *confirm
+fix_food:
+  fields:
+    name:
+      required: true
+      selector:
+        text:
+    brand:
+      selector:
+        text:
+    days:
+      default: 400
+      selector:
+        number:
+          min: 1
+          max: 400
+          mode: box
+    calories: *num
+    protein: *num
+    carbohydrates: *num
+    fat: *num
+    fiber: *num
+    sugars: *num
+    saturated_fat: *num
+    sodium: *num
+    cholesterol: *num
+    confirm: *confirm

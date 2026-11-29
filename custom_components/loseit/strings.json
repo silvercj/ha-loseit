@@ -245,6 +245,64 @@
           "description": "Off = preview only. On = write it to Lose It!."
         }
       }
+    },
+    "fix_food": {
+      "name": "Fix every entry of a food",
+      "description": "Sets the same nutrition numbers on every logged entry of one food (by exact name). Previews unless Confirm is on.",
+      "fields": {
+        "name": {
+          "name": "Food name",
+          "description": "Exact name as logged."
+        },
+        "brand": {
+          "name": "Brand",
+          "description": "Only entries with this brand."
+        },
+        "days": {
+          "name": "Days",
+          "description": "How far back to look."
+        },
+        "calories": {
+          "name": "Calories (kcal)",
+          "description": "New value for calories."
+        },
+        "protein": {
+          "name": "Protein (g)",
+          "description": "New value for protein."
+        },
+        "carbohydrates": {
+          "name": "Carbs (g)",
+          "description": "New value for carbs."
+        },
+        "fat": {
+          "name": "Fat (g)",
+          "description": "New value for fat."
+        },
+        "fiber": {
+          "name": "Fibre (g)",
+          "description": "New value for fibre."
+        },
+        "sugars": {
+          "name": "Sugars (g)",
+          "description": "New value for sugars."
+        },
+        "saturated_fat": {
+          "name": "Saturated fat (g)",
+          "description": "New value for saturated fat."
+        },
+        "sodium": {
+          "name": "Sodium (mg)",
+          "description": "New value for sodium."
+        },
+        "cholesterol": {
+          "name": "Cholesterol (mg)",
+          "description": "New value for cholesterol."
+        },
+        "confirm": {
+          "name": "Confirm",
+          "description": "Off = preview only. On = write it to Lose It!."
+        }
+      }
     }
   }
 }

@@ -297,3 +297,21 @@ async def test_log_and_delete_preview(hass: HomeAssistant, aioclient_mock) -> No
         DOMAIN, "delete_entry", {"entry_id": b"e1".hex()}, blocking=True, return_response=True
     )
     assert resp["delete"]["name"] == "Vanilla Skyr"
+
+
+async def test_fix_food_bulk(hass: HomeAssistant, aioclient_mock) -> None:
+    from custom_components.loseit.api import BUNDLE_URL
+    from custom_components.loseit.writer import Msg, read_message
+
+    aioclient_mock.post(BUNDLE_URL, content=Msg().int(4, 1).bytes())
+    await _setup(hass, aioclient_mock)
+    resp = await hass.services.async_call(
+        DOMAIN, "fix_food", {"name": "vanilla skyr", "fiber": 0.5}, blocking=True, return_response=True
+    )
+    assert resp["sent"] is False and resp["entries"] == 2  # today + 30 days ago
+    resp = await hass.services.async_call(
+        DOMAIN, "fix_food", {"name": "Vanilla Skyr", "calories": 100, "confirm": True}, blocking=True, return_response=True
+    )
+    posts = [c for c in aioclient_mock.mock_calls if str(c[1]) == BUNDLE_URL]
+    top = read_message(posts[0][2])
+    assert len(top[1]) == 4  # 2 entries + 2 day banner updates (calories changed)

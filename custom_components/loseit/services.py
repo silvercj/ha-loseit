@@ -110,6 +110,15 @@ FIX_SCHEMA = vol.Schema(
     {vol.Required("entry_id"): cv.string, vol.Optional("confirm", default=False): cv.boolean,
      **{vol.Optional(k): _NUM for k in NUTRIENT_KEYS}}
 )
+FIX_FOOD_SCHEMA = vol.Schema(
+    {
+        vol.Required("name"): cv.string,
+        vol.Optional("brand"): cv.string,
+        vol.Optional("days", default=MAX_DAYS): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_DAYS)),
+        vol.Optional("confirm", default=False): cv.boolean,
+        **{vol.Optional(k): _NUM for k in NUTRIENT_KEYS},
+    }
+)
 DELETE_SCHEMA = vol.Schema({vol.Required("entry_id"): cv.string, vol.Optional("confirm", default=False): cv.boolean})
 LOG_SCHEMA = vol.Schema(
     {
@@ -177,6 +186,33 @@ async def _fix_entry(call: ServiceCall) -> ServiceResponse:
     return await _run(call, lambda raw: plan_fix(raw, call.data["entry_id"], changes))
 
 
+async def _fix_food(call: ServiceCall) -> ServiceResponse:
+    from .writer import plan_fix_many
+
+    changes = {k: call.data[k] for k in NUTRIENT_KEYS if k in call.data}
+    if not changes:
+        raise ServiceValidationError("Give at least one nutrient to change")
+    name = call.data["name"].strip().lower()
+    brand = (call.data.get("brand") or "").strip().lower()
+    end = dt_util.now().date()
+    start = end - timedelta(days=call.data["days"] - 1)
+
+    def make(raw: bytes):
+        data = parse_database(raw, end, call.data["days"])
+        ids = [
+            f.entry_id
+            for d in data.history
+            if d.day >= start
+            for f in d.foods
+            if f.entry_id and f.name.strip().lower() == name and (not brand or (f.brand or "").strip().lower() == brand)
+        ]
+        if len(ids) > 200:
+            raise ServiceValidationError(f"{len(ids)} entries match; narrow it with days or brand (max 200)")
+        return plan_fix_many(raw, ids, changes)
+
+    return await _run(call, make)
+
+
 async def _delete_entry(call: ServiceCall) -> ServiceResponse:
     from .writer import plan_delete
 
@@ -200,6 +236,7 @@ def async_setup_write_services(hass: HomeAssistant) -> None:
     for name, handler, schema in (
         ("fix_entry", _fix_entry, FIX_SCHEMA),
         ("delete_entry", _delete_entry, DELETE_SCHEMA),
+        ("fix_food", _fix_food, FIX_FOOD_SCHEMA),
         ("log_food", _log_food, LOG_SCHEMA),
     ):
         hass.services.async_register(DOMAIN, name, handler, schema=schema, supports_response=SupportsResponse.ONLY)
