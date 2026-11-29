@@ -1,0 +1,90 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Lose It!",
+        "description": "Sign in with your Lose It! email and password. They are used once to get a sign-in token, and only the token is saved. Read-only: nothing is ever written to your Lose It! account. Unofficial, uses the same private endpoints as the phone app.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnect Lose It!",
+        "description": "Lose It! signed this connection out. Enter the password for {email} again.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Lose It! did not accept that email and password.",
+      "cannot_connect": "Signed in, but could not download your food log. Check the logs.",
+      "unknown": "Unexpected error. Check the logs."
+    },
+    "abort": {
+      "already_configured": "This Lose It! account is already set up.",
+      "reauth_successful": "Reconnected."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Lose It! options",
+        "data": {
+          "scan_interval": "Check every",
+          "history_days": "Days of history in attributes"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "calories_today": {
+        "name": "Calories today"
+      },
+      "protein_today": {
+        "name": "Protein today"
+      },
+      "carbohydrates_today": {
+        "name": "Carbs today"
+      },
+      "fat_today": {
+        "name": "Fat today"
+      },
+      "fiber_today": {
+        "name": "Fibre today"
+      },
+      "sugars_today": {
+        "name": "Sugars today"
+      },
+      "saturated_fat_today": {
+        "name": "Saturated fat today"
+      },
+      "sodium_today": {
+        "name": "Sodium today"
+      },
+      "cholesterol_today": {
+        "name": "Cholesterol today"
+      },
+      "calorie_budget_today": {
+        "name": "Calorie budget today"
+      },
+      "calories_remaining_today": {
+        "name": "Calories remaining today"
+      },
+      "exercise_calories_today": {
+        "name": "Exercise calories today"
+      },
+      "calories_yesterday": {
+        "name": "Calories yesterday"
+      },
+      "protein_yesterday": {
+        "name": "Protein yesterday"
+      },
+      "last_food_logged": {
+        "name": "Last food logged"
+      }
+    }
+  }
+}

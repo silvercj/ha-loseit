@@ -1,0 +1,191 @@
+"""Tests with Lose It! mocked out."""
+
+from __future__ import annotations
+
+import base64
+from datetime import date, datetime, timedelta
+import gzip
+import json
+import sqlite3
+import time
+
+import pytest
+from homeassistant import config_entries
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.loseit.api import (
+    DATABASE_URL,
+    LOGIN_URL,
+    LoseItDataError,
+    day_number,
+    parse_database,
+    unwrap_database,
+)
+from custom_components.loseit.const import DOMAIN
+
+
+def jwt(exp: float, user_id: int = 4242) -> str:
+    def b64(d: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+
+    return f"{b64({'alg': 'none'})}.{b64({'exp': int(exp), 'user_id': user_id})}.sig"
+
+
+def make_db(today: date) -> bytes:
+    con = sqlite3.connect(":memory:")
+    con.executescript(
+        """
+        CREATE TABLE ActiveFoods (UniqueId BLOB, Name TEXT, ProductName TEXT);
+        CREATE TABLE FoodLogEntries (
+            UniqueId BLOB, FoodUniqueId BLOB, MealType INTEGER, Calories REAL, Fat REAL,
+            Carbohydrates REAL, Protein REAL, Fiber REAL, MeasureId INTEGER, MeasureName TEXT,
+            MeasureNamePlural TEXT, Quantity REAL, Date INTEGER, Deleted INTEGER,
+            EntryOrder INTEGER, LastUpdated INTEGER);
+        CREATE TABLE DailyLogEntries (Date INTEGER, CurrentWeight REAL, BudgetCalories REAL,
+            FoodCalories REAL, ExerciseCalories REAL);
+        """
+    )
+    con.executemany(
+        "INSERT INTO ActiveFoods VALUES (?,?,?)",
+        [(b"skyr", "Vanilla Skyr", "Arla"), (b"quorn", "Quorn Pieces", "Quorn"), (b"wrap", "Protein Wrap", None)],
+    )
+    t, y = day_number(today), day_number(today - timedelta(days=1))
+    stamp = int(datetime(2026, 11, 29, 12, 30).timestamp() * 1000)
+    con.executemany(
+        "INSERT INTO FoodLogEntries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [
+            (b"e1", b"skyr", 0, 94, 0.3, 8, 16, 0, 8, "Gram", "Grams", 150, t, 0, 0, stamp),
+            (b"e2", b"quorn", 2, 300, 6, 10, 40, 8, 5, "Each", "Each", 1, t, 0, 1, stamp - 1000),
+            (b"e3", b"wrap", 2, 999, 9, 9, 9, 0, 5, "Each", "Each", 1, t, 1, 2, stamp),  # deleted
+            (b"e4", b"wrap", 1, 506, 10, 50, 61, 5, 27, "Serving", "Servings", 2, y, 0, 0, stamp),
+            (b"e5", b"skyr", 0, 50, 0, 5, 5, 0, 8, "Gram", "Grams", 1, t - 30, 0, 0, stamp),  # old
+        ],
+    )
+    con.executemany(
+        "INSERT INTO DailyLogEntries VALUES (?,?,?,?,?)",
+        [(t, 120.2, 1640, 394, 210), (y, 120.4, 1640, 506, 0)],
+    )
+    con.commit()
+    raw = con.serialize()
+    con.close()
+    return raw
+
+
+def test_parse_totals():
+    today = date(2026, 11, 29)
+    data = parse_database(make_db(today), today, 14)
+    assert data.today.calories == 394
+    assert data.today.nutrients["protein"] == 56
+    assert data.today.meals == {"breakfast": 94, "dinner": 300}
+    assert [f.name for f in data.today.foods] == ["Vanilla Skyr", "Quorn Pieces"]
+    assert data.today.foods[0].unit == "Grams" and data.today.foods[0].brand == "Arla"
+    assert data.today.budget == 1640 and data.today.exercise == 210
+    assert data.today.remaining == 1640 + 210 - 394
+    assert data.yesterday.calories == 506 and data.yesterday.nutrients["protein"] == 61
+    assert len(data.history) == 14 and data.history[-1].day == today
+    assert "fiber" in data.nutrients_available and "sodium" not in data.nutrients_available
+    assert data.today.last_logged is not None
+
+
+def test_unwrap_and_bad_data():
+    raw = make_db(date(2026, 11, 29))
+    assert unwrap_database(gzip.compress(raw)) == raw
+    with pytest.raises(LoseItDataError):
+        unwrap_database(b"<html>nope</html>")
+
+
+def login_body(exp_in: float = 14 * 86400) -> dict:
+    return {
+        "access_token": jwt(time.time() + exp_in),
+        "refresh_token": "refresh-1",
+        "expires_in": 1209600,
+        "user_id": 4242,
+    }
+
+
+async def test_config_flow_stores_no_password(hass: HomeAssistant, aioclient_mock) -> None:
+    aioclient_mock.post(LOGIN_URL, json=login_body())
+    aioclient_mock.post(DATABASE_URL, content=make_db(dt_util.now().date()))
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "me@example.com", "password": "hunter2"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    data = result["data"]
+    assert "password" not in data and "hunter2" not in json.dumps(data)
+    assert data["tokens"]["refresh_token"] == "refresh-1"
+    assert result["result"].unique_id == "4242"
+    login_form = aioclient_mock.mock_calls[0][2]
+    assert login_form["grant_type"] == "password"
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.lose_it_calories_today") is not None
+
+
+async def test_bad_password(hass: HomeAssistant, aioclient_mock) -> None:
+    aioclient_mock.post(LOGIN_URL, status=404, json={"error": "invalid_grant", "error_description": "NOT_FOUND"})
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "me@example.com", "password": "wrong"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_auth"}
+
+
+def entry_with(tokens: dict) -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN, unique_id="4242", data={"email": "me@example.com", "tokens": tokens}
+    )
+
+
+async def test_sensors(hass: HomeAssistant, aioclient_mock) -> None:
+    aioclient_mock.post(DATABASE_URL, content=gzip.compress(make_db(dt_util.now().date())))
+    entry = entry_with(
+        {"access_token": jwt(time.time() + 10 * 86400), "refresh_token": "r", "device_id": "D", "user_id": "4242",
+         "expires_at": time.time() + 10 * 86400}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.lose_it_calories_today").state == "394"
+    assert hass.states.get("sensor.lose_it_protein_today").state == "56.0"
+    assert hass.states.get("sensor.lose_it_calories_remaining_today").state == str(1640 + 210 - 394)
+    assert hass.states.get("sensor.lose_it_calories_yesterday").state == "506"
+    assert hass.states.get("sensor.lose_it_protein_yesterday").state == "61.0"
+    attrs = hass.states.get("sensor.lose_it_calories_today").attributes
+    assert attrs["foods"][0]["name"] == "Vanilla Skyr" and attrs["meals"]["dinner"] == 300
+    assert hass.states.get("sensor.lose_it_sodium_today") is None  # column absent
+    headers = aioclient_mock.mock_calls[0][3]
+    assert headers["Authorization"].startswith("Bearer ")
+
+
+async def test_expiring_token_is_refreshed(hass: HomeAssistant, aioclient_mock) -> None:
+    aioclient_mock.post(LOGIN_URL, json={**login_body(), "refresh_token": "refresh-2"})
+    aioclient_mock.post(DATABASE_URL, content=make_db(dt_util.now().date()))
+    entry = entry_with(
+        {"access_token": jwt(time.time() + 3600), "refresh_token": "r", "device_id": "D", "user_id": "4242",
+         "expires_at": time.time() + 3600}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert aioclient_mock.mock_calls[0][2]["grant_type"] == "refresh_token"
+    assert entry.data["tokens"]["refresh_token"] == "refresh-2"
+
+
+async def test_rejected_token_starts_reauth(hass: HomeAssistant, aioclient_mock) -> None:
+    aioclient_mock.post(LOGIN_URL, status=400, json={"error": "invalid_grant"})
+    aioclient_mock.post("https://sync.loseit.com/auth/token", status=400, json={"error": "invalid_grant"})
+    aioclient_mock.post(DATABASE_URL, status=401)
+    entry = entry_with(
+        {"access_token": jwt(time.time() + 10 * 86400), "refresh_token": "r", "device_id": "D", "user_id": "4242",
+         "expires_at": time.time() + 10 * 86400}
+    )
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    flows = hass.config_entries.flow.async_progress()
+    assert any(f["context"]["source"] == "reauth" for f in flows)

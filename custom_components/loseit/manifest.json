@@ -1,0 +1,12 @@
+{
+  "domain": "loseit",
+  "name": "Lose It!",
+  "codeowners": ["@silvercj"],
+  "config_flow": true,
+  "documentation": "https://github.com/silvercj/ha-loseit",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/silvercj/ha-loseit/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
