@@ -378,32 +378,57 @@ def plan_fix(raw: bytes, entry_id: str, changes: dict[str, float]) -> Plan:
 
 
 def plan_fix_many(raw: bytes, entry_ids: list[str], changes: dict[str, float]) -> Plan:
-    """Apply the same nutrient changes to several entries in one bundle."""
+    """Apply nutrient changes to several entries of one food in one bundle.
+
+    The values are for the most common portion; entries logged at another
+    portion are scaled by their calories (2 servings get double). -1 (blank)
+    is never scaled.
+    """
     if not entry_ids:
         raise LoseItDataError("No matching diary entries")
+    entries = [find_entry(raw, i) for i in entry_ids]
+    kcals = [round(e.nutrients.get("calories", -1), 1) for e in entries]
+    usable = [k for k in kcals if k > 0]
+    ref = max(set(usable), key=usable.count) if usable else None
     txns: list[tuple[int, Msg]] = []
     day_delta: dict[date, float] = {}
+    portions: dict[str, int] = {}
+    skipped: list[str] = []
     first_before = first_after = None
-    for entry_id in entry_ids:
-        e = find_entry(raw, entry_id)
+    scaled_example = None
+    for e, k in zip(entries, kcals):
+        if ref is not None and k <= 0:
+            skipped.append(e.uid.hex())  # can't tell its portion size
+            continue
+        scale = k / ref if ref else 1.0
+        amount = e.summary()["amount"]
+        portions[amount] = portions.get(amount, 0) + 1
         new = dict(e.nutrients)
-        new.update({k: float(v) for k, v in changes.items()})
+        new.update({n: (float(v) if v < 0 else round(float(v) * scale, 2)) for n, v in changes.items()})
         txns.append(_txn(entries=[_entry(e, new)]))
         delta = new["calories"] - max(e.nutrients["calories"], 0)
         if delta:
             day_delta[e.day] = day_delta.get(e.day, 0.0) + delta
-        if first_before is None:
-            first_before = e.summary()
-            first_after = Entry(**{**e.__dict__, "nutrients": new}).summary()
+        after = Entry(**{**e.__dict__, "nutrients": new}).summary()
+        if first_before is None and abs(scale - 1) < 1e-6:
+            first_before, first_after = e.summary(), after
+        elif scaled_example is None and abs(scale - 1) >= 1e-6:
+            scaled_example = {"before": e.summary(), "after": after}
+    if not txns:
+        raise LoseItDataError("No entries could be changed")
     for day, delta in day_delta.items():
         if state := day_state(raw, day):
             txns.append(_txn(daily=_daily(state, state.food + delta)))
     return Plan(
         "fix_food",
         {
-            "entries": len(entry_ids),
+            "entries": len(entries) - len(skipped),
+            "portions_logged": portions,
+            "values_are_for": f"{ref:g} kcal portion" if ref else None,
             "example_before": first_before,
             "example_after": first_after,
+            "scaled_example": scaled_example,
+            "skipped_no_calories": skipped,
             "calorie_change_total": round(sum(day_delta.values()), 1),
         },
         [t for _, t in txns],

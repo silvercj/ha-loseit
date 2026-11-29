@@ -309,6 +309,7 @@ async def test_fix_food_bulk(hass: HomeAssistant, aioclient_mock) -> None:
         DOMAIN, "fix_food", {"name": "vanilla skyr", "fiber": 0.5}, blocking=True, return_response=True
     )
     assert resp["sent"] is False and resp["entries"] == 2  # today + 30 days ago
+    assert resp["scaled_example"] is not None  # 94 vs 50 kcal portions get scaled
     resp = await hass.services.async_call(
         DOMAIN, "fix_food", {"name": "Vanilla Skyr", "calories": 100, "confirm": True}, blocking=True, return_response=True
     )
