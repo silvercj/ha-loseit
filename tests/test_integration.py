@@ -191,3 +191,36 @@ async def test_rejected_token_starts_reauth(hass: HomeAssistant, aioclient_mock)
     await hass.async_block_till_done()
     flows = hass.config_entries.flow.async_progress()
     assert any(f["context"]["source"] == "reauth" for f in flows)
+
+
+def test_food_problems():
+    from custom_components.loseit.api import FoodItem, food_problems
+
+    bites = FoodItem("lunch", "Roasted Protein Bites", "Quorn", 1, "Serving",
+                     {"calories": 163, "protein": 16, "carbohydrates": 4.9, "fat": 8.2, "fiber": 276})
+    assert any("fibre" in p for p in food_problems(bites))
+    skyr = FoodItem("breakfast", "Skyr", "Isey", 170, "Grams",
+                    {"calories": 93.5, "protein": 16.5, "carbohydrates": 6, "fat": 0.3, "fiber": 0.7, "sodium": 0.2})
+    assert food_problems(skyr) == []
+
+
+async def test_services(hass: HomeAssistant, aioclient_mock) -> None:
+    aioclient_mock.post(DATABASE_URL, content=make_db(dt_util.now().date()))
+    entry = entry_with(
+        {"access_token": jwt(time.time() + 10 * 86400), "refresh_token": "r", "device_id": "D", "user_id": "4242",
+         "expires_at": time.time() + 10 * 86400}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    today = dt_util.now().date()
+    resp = await hass.services.async_call(
+        DOMAIN, "get_food_log",
+        {"start_date": (today - timedelta(days=1)).isoformat(), "end_date": today.isoformat()},
+        blocking=True, return_response=True,
+    )
+    assert [d["date"] for d in resp["days"]] == [(today - timedelta(days=1)).isoformat(), today.isoformat()]
+    assert resp["days"][1]["totals"]["calories"] == 444
+    assert resp["days"][0]["foods"][0]["name"] == "Protein Wrap"
+    resp = await hass.services.async_call(DOMAIN, "check_foods", {"days": 30}, blocking=True, return_response=True)
+    assert "foods" in resp

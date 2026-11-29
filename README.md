@@ -25,6 +25,13 @@ Unofficial, **read-only** custom integration that brings your [Lose It!](https:/
 
 The day rolls over just after midnight in Home Assistant's time zone.
 
+## Services (read-only)
+
+- `loseit.get_food_log` (`start_date`, `end_date`, `include_foods`, `refresh`): returns every food logged on those days (up to 400), with day totals, meals, budget and exercise entries.
+- `loseit.check_foods` (`days`, `refresh`): lists logged foods whose nutrition numbers look wrong, such as more fibre than carbs, sodium over 5 g in one entry, or macros that don't add up to the calories.
+
+Both return data only (call them with *response* enabled, e.g. from Developer tools → Actions).
+
 ## Install (HACS / Marketplace)
 
 1. HACS → ⋮ → Custom repositories → add `https://github.com/silvercj/ha-loseit` as an *Integration*.

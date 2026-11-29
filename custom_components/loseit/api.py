@@ -312,6 +312,7 @@ class DayTotals:
     app_food_calories: float | None = None  # the app's own banner number
     weight: float | None = None
     last_logged: datetime | None = None
+    exercises: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def calories(self) -> float:
@@ -334,6 +335,10 @@ class LoseItData:
     nutrients_available: list[str]
     schema: dict[str, list[str]]
     database_bytes: int
+
+
+def _round(v: Any, digits: int = 1) -> float | None:
+    return round(float(v), digits) if isinstance(v, (int, float)) else None
 
 
 def _columns(con: sqlite3.Connection, table: str) -> list[str]:
@@ -477,6 +482,25 @@ def parse_database(raw: bytes, today: date, history_days: int) -> LoseItData:
                 totals.app_food_calories = row["food"]
                 totals.weight = row["weight"]
 
+        ele = schema.get("ExerciseLogEntries", [])
+        if (ele_date := _pick(ele, "Date")) and (ele_name := _pick(ele, "ExerciseName")):
+            mins = _pick(ele, "Minutes")
+            kcal = _pick(ele, "CaloriesBurned")
+            deleted = _pick(ele, "Deleted")
+            sql = (
+                f'SELECT "{ele_date}" AS d, "{ele_name}" AS name, '
+                + (f'"{mins}"' if mins else "NULL") + " AS minutes, "
+                + (f'"{kcal}"' if kcal else "NULL") + " AS kcal FROM ExerciseLogEntries "
+                + f'WHERE "{ele_date}" BETWEEN ? AND ?'
+                + (f' AND COALESCE("{deleted}", 0) = 0' if deleted else "")
+            )
+            for row in con.execute(sql, (day_number(first), day_number(today))):
+                totals = days.get(from_day_number(row["d"]))
+                if totals is not None:
+                    totals.exercises.append(
+                        {"name": row["name"], "minutes": _round(row["minutes"]), "calories": _round(row["kcal"])}
+                    )
+
         ordered = [days[k] for k in sorted(days)]
         return LoseItData(
             today=days[today],
@@ -488,3 +512,54 @@ def parse_database(raw: bytes, today: date, history_days: int) -> LoseItData:
         )
     finally:
         con.close()
+
+
+# ---------------------------------------------------------------- checks
+
+def _energy(n: dict[str, float]) -> float | None:
+    if all(k in n for k in ("protein", "carbohydrates", "fat")):
+        return 4 * n["protein"] + 4 * n["carbohydrates"] + 9 * n["fat"]
+    return None
+
+
+def food_problems(item: FoodItem) -> list[str]:
+    """Plain-English reasons a logged food's numbers look wrong."""
+    n = item.nutrients
+    kcal = n.get("calories", 0.0)
+    out: list[str] = []
+    carbs = n.get("carbohydrates")
+    if carbs is not None and n.get("fiber", 0) > carbs + 1:
+        out.append(f"fibre {n['fiber']:.0f} g is more than its carbs {carbs:.0f} g")
+    if carbs is not None and n.get("sugars", 0) > carbs + 1:
+        out.append(f"sugars {n['sugars']:.0f} g are more than its carbs {carbs:.0f} g")
+    if n.get("fiber", 0) > 40:
+        out.append(f"fibre {n['fiber']:.0f} g in one entry")
+    if n.get("sodium", 0) > 5000:
+        out.append(f"sodium {n['sodium']:.0f} mg in one entry")
+    if n.get("protein", 0) * 4 > kcal * 1.15 + 10:
+        out.append(f"protein {n['protein']:.0f} g is more than {kcal:.0f} kcal allows")
+    energy = _energy(n)
+    if energy is not None and kcal >= 60 and not (0.6 <= energy / kcal <= 1.45):
+        out.append(f"macros add up to {energy:.0f} kcal but it says {kcal:.0f} kcal")
+    if n.get("saturated_fat", 0) > n.get("fat", 1e9) + 1:
+        out.append("saturated fat is more than total fat")
+    return out
+
+
+def check_foods(days: list[DayTotals]) -> list[dict[str, Any]]:
+    """Group suspicious entries by food, worst first."""
+    found: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for day in days:
+        for item in day.foods:
+            problems = food_problems(item)
+            if not problems:
+                continue
+            key = (item.name, item.brand)
+            rec = found.setdefault(
+                key,
+                {"name": item.name, "brand": item.brand, "times_logged": 0, "dates": [], "problems": problems,
+                 "example": item.as_dict()},
+            )
+            rec["times_logged"] += 1
+            rec["dates"].append(day.day.isoformat())
+    return sorted(found.values(), key=lambda r: -r["times_logged"])

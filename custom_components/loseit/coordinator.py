@@ -39,6 +39,7 @@ class LoseItCoordinator(DataUpdateCoordinator[LoseItData]):
             update_interval=timedelta(minutes=minutes),
         )
         self.client = client
+        self.raw: bytes | None = None  # last snapshot, for the services
 
     def _save_tokens(self) -> None:
         if self.client.tokens_changed and self.client.tokens:
@@ -58,6 +59,7 @@ class LoseItCoordinator(DataUpdateCoordinator[LoseItData]):
             self._save_tokens()
             raise UpdateFailed(str(err)) from err
         self._save_tokens()
+        self.raw = raw
         days = int(self.config_entry.options.get(CONF_HISTORY_DAYS, DEFAULT_HISTORY_DAYS))
         today = dt_util.now().date()
         try:

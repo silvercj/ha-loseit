@@ -86,5 +86,43 @@
         "name": "Last food logged"
       }
     }
+  },
+  "services": {
+    "get_food_log": {
+      "name": "Get food log",
+      "description": "Returns every food logged on the chosen days, with totals, meals, budget and exercise. Read-only.",
+      "fields": {
+        "start_date": {
+          "name": "Start date",
+          "description": "First day (defaults to the end date)."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "Last day (defaults to today)."
+        },
+        "include_foods": {
+          "name": "Include foods",
+          "description": "List each food, not just the day totals."
+        },
+        "refresh": {
+          "name": "Refresh first",
+          "description": "Download a fresh copy from Lose It! before answering."
+        }
+      }
+    },
+    "check_foods": {
+      "name": "Check foods",
+      "description": "Lists logged foods whose nutrition numbers look wrong (for example more fibre than carbs, or macros that don't add up to the calories).",
+      "fields": {
+        "days": {
+          "name": "Days",
+          "description": "How many days back to check."
+        },
+        "refresh": {
+          "name": "Refresh first",
+          "description": "Download a fresh copy from Lose It! before answering."
+        }
+      }
+    }
   }
 }
