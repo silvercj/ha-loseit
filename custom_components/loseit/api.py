@@ -580,6 +580,10 @@ def parse_database(raw: bytes, today: date, history_days: int) -> LoseItData:
 
 # ---------------------------------------------------------------- checks
 
+ALCOHOL_WORDS = ("wine", "beer", "lager", "cider", "vodka", "gin", "rum", "whisk", "prosecco",
+                 "champagne", "ale", "stout", "spirit", "cocktail", "liqueur", "tequila", "bourbon")
+
+
 def _energy(n: dict[str, float]) -> float | None:
     if all(k in n for k in ("protein", "carbohydrates", "fat")):
         return 4 * n["protein"] + 4 * n["carbohydrates"] + 9 * n["fat"]
@@ -592,8 +596,7 @@ def food_problems(item: FoodItem) -> list[str]:
     kcal = n.get("calories", 0.0)
     out: list[str] = []
     carbs = n.get("carbohydrates")
-    if carbs is not None and n.get("fiber", 0) > carbs + 1:
-        out.append(f"fibre {n['fiber']:.0f} g is more than its carbs {carbs:.0f} g")
+    # (UK labels give carbs without fibre, so fibre > carbs is normal; not flagged.)
     if carbs is not None and n.get("sugars", 0) > carbs + 1:
         out.append(f"sugars {n['sugars']:.0f} g are more than its carbs {carbs:.0f} g")
     if n.get("fiber", 0) > 40:
@@ -603,7 +606,8 @@ def food_problems(item: FoodItem) -> list[str]:
     if n.get("protein", 0) * 4 > kcal * 1.15 + 10:
         out.append(f"protein {n['protein']:.0f} g is more than {kcal:.0f} kcal allows")
     energy = _energy(n)
-    if energy is not None and kcal >= 60 and not (0.6 <= energy / kcal <= 1.45):
+    boozy = any(w in item.name.lower() for w in ALCOHOL_WORDS)  # alcohol has its own 7 kcal/g
+    if energy is not None and kcal >= 60 and not boozy and not (0.6 <= energy / kcal <= 1.45):
         out.append(f"macros add up to {energy:.0f} kcal but it says {kcal:.0f} kcal")
     if n.get("saturated_fat", 0) > n.get("fat", 1e9) + 1:
         out.append("saturated fat is more than total fat")
