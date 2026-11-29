@@ -156,16 +156,26 @@ async def _run(call: ServiceCall, make_plan) -> ServiceResponse:
         out["sent"] = False
         out["note"] = "Preview only. Call again with confirm: true to write this to Lose It!."
         return out
-    try:
-        user_id = coordinator.client.user_id()
-        body = await coordinator.client.async_post_bundle(bundle(plan.transactions, user_id))
-    except LoseItError as err:
-        raise ServiceValidationError(f"Lose It! did not accept the change: {err}") from err
+    from . import writer
+
+    user_id = coordinator.client.user_id()
+    styles = [writer.BLANK_STYLE] + [s for s in (1, 2) if s != writer.BLANK_STYLE]
+    for n, style in enumerate(styles):
+        writer.BLANK_STYLE = style
+        if n:  # rebuild with the other way of sending blanks
+            plan = await call.hass.async_add_executor_job(make_plan, coordinator.raw)
+        try:
+            body = await coordinator.client.async_post_bundle(bundle(plan.transactions, user_id))
+            break
+        except LoseItError as err:
+            if n == len(styles) - 1 or "HTTP 500" not in str(err):
+                raise ServiceValidationError(f"Lose It! did not accept the change: {err}") from err
     try:
         acked = set(read_message(body).get(1, []))
     except (ValueError, IndexError):
         acked = set()
     out["sent"] = True
+    out["blank_style"] = writer.BLANK_STYLE
     out["acknowledged"] = all(t in acked for t in plan.txn_ids)
     await coordinator.async_refresh()
     raw = coordinator.raw

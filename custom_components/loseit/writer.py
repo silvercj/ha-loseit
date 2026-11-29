@@ -141,6 +141,9 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
+BLANK_STYLE = 1  # 0: send -1 everywhere, 1: omit from map, 2: omit everywhere
+
+
 def txn_id() -> int:
     return int.from_bytes(os.urandom(4), "big") & 0x7FFFFFFF
 
@@ -289,10 +292,17 @@ def _serving(e: Entry, nutrients: dict[str, float]) -> Msg:
         .msg(4, measure).int(5, 1)
     )
     nut = Msg().dbl(1, e.base_units)
+    # Lose It!'s server refuses -1 ("unknown") in the nutrient map, so unknown
+    # nutrients are left out of it; BLANK_STYLE 2 also leaves them out of the
+    # fixed fields. services._run picks the style the server accepts.
     for key, (fno, _, _) in NUTRIENT_FIELDS.items():
-        nut.dbl(fno, nutrients.get(key, UNSET))
+        v = nutrients.get(key, UNSET)
+        if v >= 0 or BLANK_STYLE < 2:
+            nut.dbl(fno, v)
     for key, (_, map_key, _) in NUTRIENT_FIELDS.items():
-        nut.msg(13, Msg().str(1, map_key).dbl(2, nutrients.get(key, UNSET)))
+        v = nutrients.get(key, UNSET)
+        if v >= 0 or BLANK_STYLE < 1:
+            nut.msg(13, Msg().str(1, map_key).dbl(2, v))
     return Msg().msg(1, size).msg(2, nut)
 
 
