@@ -252,11 +252,21 @@ class LoseItClient:
             raise LoseItError(f"Lose It! database download returned HTTP {status}")
         return unwrap_database(body)
 
-    async def async_post_bundle(self, payload: bytes) -> bytes:
-        """Send one write bundle (only ever called after a confirmed preview)."""
+    def user_id(self) -> int:
+        """Numeric Lose It! user id (from the login reply, else the token)."""
+        tokens = self.tokens
+        if tokens and str(tokens.user_id).isdigit():
+            return int(tokens.user_id)
+        claims = _jwt_claims(tokens.access_token) if tokens else {}
+        for key in ("user_id", "userId", "uid", "sub", "id"):
+            if str(claims.get(key, "")).isdigit():
+                return int(claims[key])
+        raise LoseItError("Could not work out your Lose It! user id for writing")
+
+    async def _post_bundle_once(self, payload: bytes, profile: str) -> tuple[int, bytes]:
         tokens = await self._ensure_fresh()
         headers = self._headers(
-            tokens.profile,
+            profile,
             tokens.device_id,
             {
                 "Authorization": f"Bearer {tokens.access_token}",
@@ -266,14 +276,27 @@ class LoseItClient:
         )
         try:
             async with self._session.post(BUNDLE_URL, data=payload, headers=headers, timeout=TIMEOUT) as resp:
-                status, body = resp.status, await resp.read()
+                return resp.status, await resp.read()
         except (aiohttp.ClientError, TimeoutError) as err:
             raise LoseItError(f"Could not reach Lose It!: {err}") from err
-        if status == 401:
-            raise LoseItAuthError("Lose It! rejected the saved sign-in")
-        if status != 200:
-            raise LoseItError(f"Lose It! refused the change (HTTP {status})")
-        return body
+
+    async def async_post_bundle(self, payload: bytes) -> bytes:
+        """Send one write bundle (only ever called after a confirmed preview).
+
+        Tries the Android app's header shape first (the one this format was
+        captured from), then the iOS one if the server refuses.
+        """
+        results: list[str] = []
+        for profile in ("android", "ios"):
+            status, body = await self._post_bundle_once(payload, profile)
+            if status == 200:
+                return body
+            if status == 401:
+                raise LoseItAuthError("Lose It! rejected the saved sign-in")
+            snippet = body[:200].decode("utf-8", "replace").strip()
+            _LOGGER.warning("Lose It! write refused with %s headers: HTTP %s %s", profile, status, snippet)
+            results.append(f"{profile}: HTTP {status} {snippet}".strip())
+        raise LoseItError("Lose It! refused the change (" + "; ".join(results) + ")")
 
 
 def unwrap_database(data: bytes) -> bytes:

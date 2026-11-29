@@ -327,7 +327,7 @@ def bundle(transactions: list[Msg], user_id: int) -> bytes:
     req = Msg()
     for t in transactions:
         req.msg(1, t)
-    req.int(2, now_ms()).int(4, user_id)
+    req.int(2, now_ms() - 1000).int(4, user_id)
     return req.bytes()
 
 
@@ -393,7 +393,7 @@ def plan_add(raw: bytes, day: date, meal: int, name: str, nutrients: dict[str, f
         uid=uuid.uuid4().bytes, food_uid=CALORIES_FOOD_UUID, day=day, meal=meal, order=0,
         quantity=kcal, base_units=kcal, measure_id=MEASURE_EACH, measure_name="Each",
         measure_plural="Each", created=None, name="Calories", product_name="Calories", display_name=name,
-        nutrients={k: float(nutrients.get(k, UNSET)) for k in NUTRIENT_FIELDS},
+        nutrients={k: float(nutrients.get(k, 0.0)) for k in NUTRIENT_FIELDS},
     )
     now = now_ms()
     override = Msg().raw(1, e.uid).int(2, 9).str(3, "FoodLogOverrideName").str(4, name).int(5, 0).int(6, now)

@@ -147,8 +147,8 @@ async def _run(call: ServiceCall, make_plan) -> ServiceResponse:
         out["sent"] = False
         out["note"] = "Preview only. Call again with confirm: true to write this to Lose It!."
         return out
-    user_id = int(coordinator.client.tokens.user_id or 0)
     try:
+        user_id = coordinator.client.user_id()
         body = await coordinator.client.async_post_bundle(bundle(plan.transactions, user_id))
     except LoseItError as err:
         raise ServiceValidationError(f"Lose It! did not accept the change: {err}") from err
