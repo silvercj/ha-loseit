@@ -36,7 +36,7 @@ Both return data only (call them with *response* enabled, e.g. from Developer to
 
 Each one returns a **preview** of exactly what would change. Nothing is sent to Lose It! unless you call it again with `confirm: true`. Writes use the same sync format as the phone app, so the change shows up in the app after it syncs.
 
-- `loseit.fix_entry` (`entry_id`, any of `calories`, `protein`, `carbohydrates`, `fat`, `fiber`, `sugars`, `saturated_fat`, `sodium`, `cholesterol`): corrects one logged food. `entry_id` comes from `get_food_log`.
+- `loseit.fix_entry` (`entry_id`, any of (−1 = blank/unknown) `calories`, `protein`, `carbohydrates`, `fat`, `fiber`, `sugars`, `saturated_fat`, `sodium`, `cholesterol`): corrects one logged food. `entry_id` comes from `get_food_log`.
 - `loseit.fix_food` (`name`, optional `brand` and `days`, then the same nutrient fields): corrects every logged entry of one food in one go (up to 200). `check_foods` lists the foods and their `entry_ids`.
 - `loseit.delete_entry` (`entry_id`): removes one logged food.
 - `loseit.log_food` (`name`, `calories`, optional macros, `meal`, `date`): adds a named quick-calories entry.

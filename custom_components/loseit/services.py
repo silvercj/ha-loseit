@@ -103,7 +103,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 # to Lose It! without confirm.
 
 NUTRIENT_KEYS = ("calories", "protein", "carbohydrates", "fat", "fiber", "sugars", "saturated_fat", "sodium", "cholesterol")
-_NUM = vol.All(vol.Coerce(float), vol.Range(min=0, max=20000))
+_NUM = vol.All(vol.Coerce(float), vol.Range(min=-1, max=20000))  # -1 = unknown (Lose It!'s blank)
 MEAL_IDS = {"breakfast": 0, "lunch": 1, "dinner": 2, "snacks": 3, "snack": 3}
 
 FIX_SCHEMA = vol.Schema(

@@ -36,7 +36,7 @@ fix_entry:
     calories: &num
       selector:
         number:
-          min: 0
+          min: -1
           max: 20000
           mode: box
     protein: *num
