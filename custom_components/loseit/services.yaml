@@ -27,3 +27,64 @@ check_foods:
       default: false
       selector:
         boolean:
+fix_entry:
+  fields:
+    entry_id:
+      required: true
+      selector:
+        text:
+    calories: &num
+      selector:
+        number:
+          min: 0
+          max: 20000
+          mode: box
+    protein: *num
+    carbohydrates: *num
+    fat: *num
+    fiber: *num
+    sugars: *num
+    saturated_fat: *num
+    sodium: *num
+    cholesterol: *num
+    confirm: &confirm
+      default: false
+      selector:
+        boolean:
+delete_entry:
+  fields:
+    entry_id:
+      required: true
+      selector:
+        text:
+    confirm: *confirm
+log_food:
+  fields:
+    name:
+      required: true
+      selector:
+        text:
+    calories:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 20000
+          mode: box
+    protein: *num
+    carbohydrates: *num
+    fat: *num
+    fiber: *num
+    sugars: *num
+    saturated_fat: *num
+    sodium: *num
+    cholesterol: *num
+    meal:
+      default: snacks
+      selector:
+        select:
+          options: [breakfast, lunch, dinner, snacks]
+    date:
+      selector:
+        date:
+    confirm: *confirm

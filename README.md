@@ -1,13 +1,13 @@
 # Lose It! for Home Assistant
 
-Unofficial, **read-only** custom integration that brings your [Lose It!](https://www.loseit.com/) food log into Home Assistant: calories, protein, carbs, fat and fibre for today and yesterday, your calorie budget, what's left, and the foods you logged by meal.
+Unofficial custom integration that brings your [Lose It!](https://www.loseit.com/) food log into Home Assistant: calories, protein, carbs, fat and fibre for today and yesterday, your calorie budget, what's left, and the foods you logged by meal.
 
 > Lose It! has no public API. This uses the same private endpoints as the Lose It! phone app, so a Lose It! update can break it until it's fixed here. Use at your own risk.
 
 ## What it does
 
 - Signs in once with your Lose It! email and password **in Home Assistant's setup dialog**. They are swapped for a sign-in token straight away; **the password is never stored**. The token renews itself (about every 12 days).
-- Every 15 minutes (configurable) it downloads your account's data snapshot from Lose It! (the SQLite copy the app keeps on your phone) and reads the totals from it. Nothing is ever written back to Lose It!.
+- Every 15 minutes (configurable) it downloads your account's data snapshot from Lose It! (the SQLite copy the app keeps on your phone) and reads the totals from it. Reading never changes anything. Writing only happens through the write services below, and only when you pass `confirm: true`.
 - Data only goes between Home Assistant and Lose It!'s own servers (`sync.loseit.com`, `gateway.loseit.com`).
 
 ## Sensors
@@ -31,6 +31,16 @@ The day rolls over just after midnight in Home Assistant's time zone.
 - `loseit.check_foods` (`days`, `refresh`): lists logged foods whose nutrition numbers look wrong, such as more fibre than carbs, sodium over 5 g in one entry, or macros that don't add up to the calories.
 
 Both return data only (call them with *response* enabled, e.g. from Developer tools → Actions).
+
+## Services (write, preview first)
+
+Each one returns a **preview** of exactly what would change. Nothing is sent to Lose It! unless you call it again with `confirm: true`. Writes use the same sync format as the phone app, so the change shows up in the app after it syncs.
+
+- `loseit.fix_entry` (`entry_id`, any of `calories`, `protein`, `carbohydrates`, `fat`, `fiber`, `sugars`, `saturated_fat`, `sodium`, `cholesterol`): corrects one logged food. `entry_id` comes from `get_food_log`.
+- `loseit.delete_entry` (`entry_id`): removes one logged food.
+- `loseit.log_food` (`name`, `calories`, optional macros, `meal`, `date`): adds a named quick-calories entry.
+
+Writing is reverse-engineered and unofficial: check the result in the app.
 
 ## Install (HACS / Marketplace)
 

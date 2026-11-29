@@ -40,6 +40,7 @@ _LOGGER = logging.getLogger(__name__)
 LOGIN_URL = "https://sync.loseit.com/account/login"
 TOKEN_URL = "https://sync.loseit.com/auth/token"
 DATABASE_URL = "https://gateway.loseit.com/user/database?newschema"
+BUNDLE_URL = "https://gateway.loseit.com/user/loseItTransactionBundle"
 
 APP_VERSION = "18.5.400.8831"
 # Header profiles that match the phone apps. iOS first; Android is a fallback
@@ -251,6 +252,29 @@ class LoseItClient:
             raise LoseItError(f"Lose It! database download returned HTTP {status}")
         return unwrap_database(body)
 
+    async def async_post_bundle(self, payload: bytes) -> bytes:
+        """Send one write bundle (only ever called after a confirmed preview)."""
+        tokens = await self._ensure_fresh()
+        headers = self._headers(
+            tokens.profile,
+            tokens.device_id,
+            {
+                "Authorization": f"Bearer {tokens.access_token}",
+                "Content-Type": "application/octet-stream; charset=utf-8",
+                "Cookie": "loseitlocale=en-US",
+            },
+        )
+        try:
+            async with self._session.post(BUNDLE_URL, data=payload, headers=headers, timeout=TIMEOUT) as resp:
+                status, body = resp.status, await resp.read()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise LoseItError(f"Could not reach Lose It!: {err}") from err
+        if status == 401:
+            raise LoseItAuthError("Lose It! rejected the saved sign-in")
+        if status != 200:
+            raise LoseItError(f"Lose It! refused the change (HTTP {status})")
+        return body
+
 
 def unwrap_database(data: bytes) -> bytes:
     """Return raw SQLite bytes from a plain, gzipped or zipped payload."""
@@ -288,9 +312,12 @@ class FoodItem:
     quantity: float | None
     unit: str | None
     nutrients: dict[str, float]
+    entry_id: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"meal": self.meal, "name": self.name}
+        if self.entry_id:
+            out["entry_id"] = self.entry_id
         if self.brand:
             out["brand"] = self.brand
         if self.quantity is not None:
@@ -402,6 +429,18 @@ def parse_database(raw: bytes, today: date, history_days: int) -> LoseItData:
             name_expr = f'COALESCE(af."{_pick(af, "Name")}", {name_expr})'
             if brand := _pick(af, "ProductName", "Brand"):
                 brand_expr = f'af."{brand}"'
+        ev = schema.get("EntityValues", [])
+        entry_uid_col = _pick(fle, "UniqueId")
+        if entry_uid_col and all(_pick(ev, c) for c in ("EntityId", "Name", "Value")):
+            # Quick "Add Calories" entries keep their display name here.
+            # A subquery (not a join) so duplicate rows can never double-count.
+            cond = " AND COALESCE(ev.Deleted, 0) = 0" if _pick(ev, "Deleted") else ""
+            last = " ORDER BY ev.LastUpdated DESC" if _pick(ev, "LastUpdated") else ""
+            override = (
+                f'(SELECT ev.Value FROM EntityValues ev WHERE ev.EntityId = fle."{entry_uid_col}"'
+                f" AND ev.Name = 'FoodLogOverrideName'{cond}{last} LIMIT 1)"
+            )
+            name_expr = f"COALESCE({override}, {name_expr})"
 
         first = today - timedelta(days=max(history_days, 2) - 1)
         select = [
@@ -413,6 +452,7 @@ def parse_database(raw: bytes, today: date, history_days: int) -> LoseItData:
             f'fle."{unit_col}" AS unit' if unit_col else "NULL AS unit",
             f'fle."{unit_plural_col}" AS unit_plural' if unit_plural_col else "NULL AS unit_plural",
             f'fle."{updated_col}" AS updated' if updated_col else "NULL AS updated",
+            f'fle."{entry_uid_col}" AS uid' if entry_uid_col else "NULL AS uid",
         ] + [f'fle."{col}" AS "n_{key}"' for key, col in nutrient_cols.items()]
         where = [f'fle."{date_col}" BETWEEN ? AND ?']
         if deleted_col:
@@ -455,6 +495,7 @@ def parse_database(raw: bytes, today: date, history_days: int) -> LoseItData:
                     quantity=float(qty) if isinstance(qty, (int, float)) else None,
                     unit=unit,
                     nutrients=nutrients,
+                    entry_id=row["uid"].hex() if isinstance(row["uid"], bytes) else None,
                 )
             )
             if (stamp := _ts(row["updated"])) and (totals.last_logged is None or stamp > totals.last_logged):

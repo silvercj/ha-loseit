@@ -43,9 +43,12 @@ def make_db(today: date) -> bytes:
             UniqueId BLOB, FoodUniqueId BLOB, MealType INTEGER, Calories REAL, Fat REAL,
             Carbohydrates REAL, Protein REAL, Fiber REAL, MeasureId INTEGER, MeasureName TEXT,
             MeasureNamePlural TEXT, Quantity REAL, Date INTEGER, Deleted INTEGER,
-            EntryOrder INTEGER, LastUpdated INTEGER);
+            EntryOrder INTEGER, LastUpdated INTEGER, BaseUnits REAL, Created INTEGER,
+            SaturatedFat REAL, Sugars REAL);
         CREATE TABLE DailyLogEntries (Date INTEGER, CurrentWeight REAL, BudgetCalories REAL,
-            FoodCalories REAL, ExerciseCalories REAL);
+            FoodCalories REAL, ExerciseCalories REAL, CurrentEER REAL, CurrentActivityLevel INTEGER);
+        CREATE TABLE EntityValues (EntityId BLOB, EntityType INTEGER, Name TEXT, Value TEXT,
+            Deleted INTEGER, LastUpdated INTEGER);
         """
     )
     con.executemany(
@@ -55,7 +58,9 @@ def make_db(today: date) -> bytes:
     t, y = day_number(today), day_number(today - timedelta(days=1))
     stamp = int(datetime(2026, 11, 29, 12, 30).timestamp() * 1000)
     con.executemany(
-        "INSERT INTO FoodLogEntries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO FoodLogEntries (UniqueId, FoodUniqueId, MealType, Calories, Fat, Carbohydrates, Protein,"
+        " Fiber, MeasureId, MeasureName, MeasureNamePlural, Quantity, Date, Deleted, EntryOrder, LastUpdated)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         [
             (b"e1", b"skyr", 0, 94, 0.3, 8, 16, 0, 8, "Gram", "Grams", 150, t, 0, 0, stamp),
             (b"e2", b"quorn", 2, 300, 6, 10, 40, 8, 5, "Each", "Each", 1, t, 0, 1, stamp - 1000),
@@ -66,8 +71,14 @@ def make_db(today: date) -> bytes:
         ],
     )
     con.executemany(
-        "INSERT INTO DailyLogEntries VALUES (?,?,?,?,?)",
+        "INSERT INTO DailyLogEntries (Date, CurrentWeight, BudgetCalories, FoodCalories, ExerciseCalories)"
+        " VALUES (?,?,?,?,?)",
         [(t, 120.2, 1640, 394, 210), (y, 120.4, 1640, 506, 0)],
+    )
+    con.execute("UPDATE FoodLogEntries SET BaseUnits = Quantity, Created = LastUpdated")
+    con.execute("UPDATE DailyLogEntries SET CurrentEER = 2900, CurrentActivityLevel = 2")
+    con.execute(
+        "INSERT INTO EntityValues VALUES (?,?,?,?,?,?)", (b"e6", 9, "FoodLogOverrideName", "Vodka 25ml", 0, 1)
     )
     con.commit()
     raw = con.serialize()
@@ -81,7 +92,7 @@ def test_parse_totals():
     assert data.today.calories == 444
     assert data.today.nutrients["protein"] == 56  # the -1 "unknown" is ignored
     assert data.today.meals == {"breakfast": 94, "dinner": 300, "snacks": 50}
-    assert [f.name for f in data.today.foods] == ["Vanilla Skyr", "Quorn Pieces", "Protein Wrap"]
+    assert [f.name for f in data.today.foods] == ["Vanilla Skyr", "Quorn Pieces", "Vodka 25ml"]
     assert "protein" not in data.today.foods[2].as_dict()
     assert data.today.foods[0].unit == "Grams" and data.today.foods[0].brand == "Arla"
     assert data.today.budget == 1640 and data.today.exercise == 210
@@ -224,3 +235,65 @@ async def test_services(hass: HomeAssistant, aioclient_mock) -> None:
     assert resp["days"][0]["foods"][0]["name"] == "Protein Wrap"
     resp = await hass.services.async_call(DOMAIN, "check_foods", {"days": 30}, blocking=True, return_response=True)
     assert "foods" in resp
+
+
+async def _setup(hass, aioclient_mock):
+    aioclient_mock.post(DATABASE_URL, content=make_db(dt_util.now().date()))
+    entry = entry_with(
+        {"access_token": jwt(time.time() + 10 * 86400), "refresh_token": "r", "device_id": "D", "user_id": "4242",
+         "expires_at": time.time() + 10 * 86400}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_fix_preview_sends_nothing(hass: HomeAssistant, aioclient_mock) -> None:
+    from custom_components.loseit.api import BUNDLE_URL
+
+    await _setup(hass, aioclient_mock)
+    resp = await hass.services.async_call(
+        DOMAIN, "fix_entry", {"entry_id": b"e2".hex(), "fiber": 3.5}, blocking=True, return_response=True
+    )
+    assert resp["sent"] is False
+    assert resp["before"]["nutrients"]["fiber"] == 8 and resp["after"]["nutrients"]["fiber"] == 3.5
+    assert resp["after"]["nutrients"]["calories"] == 300
+    assert not any(c[1].human_repr() == BUNDLE_URL for c in aioclient_mock.mock_calls)
+
+
+async def test_fix_confirm_posts_bundle(hass: HomeAssistant, aioclient_mock) -> None:
+    from custom_components.loseit.api import BUNDLE_URL
+    from custom_components.loseit.writer import Msg, read_message
+
+    aioclient_mock.post(BUNDLE_URL, content=Msg().int(4, 1).bytes())
+    await _setup(hass, aioclient_mock)
+    resp = await hass.services.async_call(
+        DOMAIN, "fix_entry", {"entry_id": b"e2".hex(), "fiber": 3.5, "confirm": True},
+        blocking=True, return_response=True,
+    )
+    assert resp["sent"] is True
+    posts = [c for c in aioclient_mock.mock_calls if str(c[1]) == BUNDLE_URL]
+    assert len(posts) == 1
+    top = read_message(posts[0][2])
+    assert top[4] == [4242] and len(top[1]) == 1  # one txn, no calorie change -> no banner update
+    txn = read_message(top[1][0])
+    entry = read_message(txn[7][0])
+    context = read_message(entry[2][0])
+    assert context[5] == [b"e2"] and context[6] == [0]
+    nutrients = read_message(read_message(entry[4][0])[2][0])
+    import struct
+    fibre = struct.unpack("<d", struct.pack("<Q", nutrients[8][0]))[0]
+    assert fibre == 3.5
+
+
+async def test_log_and_delete_preview(hass: HomeAssistant, aioclient_mock) -> None:
+    await _setup(hass, aioclient_mock)
+    resp = await hass.services.async_call(
+        DOMAIN, "log_food", {"name": "Test snack", "calories": 120, "protein": 10, "meal": "snacks"},
+        blocking=True, return_response=True,
+    )
+    assert resp["sent"] is False and resp["add"]["name"] == "Test snack"
+    resp = await hass.services.async_call(
+        DOMAIN, "delete_entry", {"entry_id": b"e1".hex()}, blocking=True, return_response=True
+    )
+    assert resp["delete"]["name"] == "Vanilla Skyr"

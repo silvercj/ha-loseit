@@ -123,6 +123,128 @@
           "description": "Download a fresh copy from Lose It! before answering."
         }
       }
+    },
+    "fix_entry": {
+      "name": "Fix a diary entry",
+      "description": "Corrects the nutrition numbers on one logged food. Previews unless Confirm is on.",
+      "fields": {
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "The entry_id from Get food log."
+        },
+        "calories": {
+          "name": "Calories (kcal)",
+          "description": "New value for calories."
+        },
+        "protein": {
+          "name": "Protein (g)",
+          "description": "New value for protein."
+        },
+        "carbohydrates": {
+          "name": "Carbs (g)",
+          "description": "New value for carbs."
+        },
+        "fat": {
+          "name": "Fat (g)",
+          "description": "New value for fat."
+        },
+        "fiber": {
+          "name": "Fibre (g)",
+          "description": "New value for fibre."
+        },
+        "sugars": {
+          "name": "Sugars (g)",
+          "description": "New value for sugars."
+        },
+        "saturated_fat": {
+          "name": "Saturated fat (g)",
+          "description": "New value for saturated fat."
+        },
+        "sodium": {
+          "name": "Sodium (mg)",
+          "description": "New value for sodium."
+        },
+        "cholesterol": {
+          "name": "Cholesterol (mg)",
+          "description": "New value for cholesterol."
+        },
+        "confirm": {
+          "name": "Confirm",
+          "description": "Off = preview only. On = write it to Lose It!."
+        }
+      }
+    },
+    "delete_entry": {
+      "name": "Delete a diary entry",
+      "description": "Removes one logged food. Previews unless Confirm is on.",
+      "fields": {
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "The entry_id from Get food log."
+        },
+        "confirm": {
+          "name": "Confirm",
+          "description": "Off = preview only. On = write it to Lose It!."
+        }
+      }
+    },
+    "log_food": {
+      "name": "Log food",
+      "description": "Adds a named quick-calories entry with macros. Previews unless Confirm is on.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "What to call the entry."
+        },
+        "calories": {
+          "name": "Calories (kcal)",
+          "description": "New value for calories."
+        },
+        "protein": {
+          "name": "Protein (g)",
+          "description": "New value for protein."
+        },
+        "carbohydrates": {
+          "name": "Carbs (g)",
+          "description": "New value for carbs."
+        },
+        "fat": {
+          "name": "Fat (g)",
+          "description": "New value for fat."
+        },
+        "fiber": {
+          "name": "Fibre (g)",
+          "description": "New value for fibre."
+        },
+        "sugars": {
+          "name": "Sugars (g)",
+          "description": "New value for sugars."
+        },
+        "saturated_fat": {
+          "name": "Saturated fat (g)",
+          "description": "New value for saturated fat."
+        },
+        "sodium": {
+          "name": "Sodium (mg)",
+          "description": "New value for sodium."
+        },
+        "cholesterol": {
+          "name": "Cholesterol (mg)",
+          "description": "New value for cholesterol."
+        },
+        "meal": {
+          "name": "Meal",
+          "description": "Which meal."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Day to log on (defaults to today)."
+        },
+        "confirm": {
+          "name": "Confirm",
+          "description": "Off = preview only. On = write it to Lose It!."
+        }
+      }
     }
   }
 }

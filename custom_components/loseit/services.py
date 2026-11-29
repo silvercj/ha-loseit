@@ -95,3 +95,111 @@ def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN, "check_foods", _check_foods, schema=CHECK_SCHEMA, supports_response=SupportsResponse.ONLY
     )
+    async_setup_write_services(hass)
+
+
+# ------------------------------------------------------------ writes
+# Every write returns a preview unless confirm is true. Nothing is sent
+# to Lose It! without confirm.
+
+NUTRIENT_KEYS = ("calories", "protein", "carbohydrates", "fat", "fiber", "sugars", "saturated_fat", "sodium", "cholesterol")
+_NUM = vol.All(vol.Coerce(float), vol.Range(min=0, max=20000))
+MEAL_IDS = {"breakfast": 0, "lunch": 1, "dinner": 2, "snacks": 3, "snack": 3}
+
+FIX_SCHEMA = vol.Schema(
+    {vol.Required("entry_id"): cv.string, vol.Optional("confirm", default=False): cv.boolean,
+     **{vol.Optional(k): _NUM for k in NUTRIENT_KEYS}}
+)
+DELETE_SCHEMA = vol.Schema({vol.Required("entry_id"): cv.string, vol.Optional("confirm", default=False): cv.boolean})
+LOG_SCHEMA = vol.Schema(
+    {
+        vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=120)),
+        vol.Required("calories"): _NUM,
+        vol.Optional("meal", default="snacks"): vol.In(list(MEAL_IDS)),
+        vol.Optional("date"): cv.date,
+        vol.Optional("confirm", default=False): cv.boolean,
+        **{vol.Optional(k): _NUM for k in NUTRIENT_KEYS if k != "calories"},
+    }
+)
+
+
+def _coordinator(hass: HomeAssistant):
+    entries = [e for e in hass.config_entries.async_entries(DOMAIN) if getattr(e, "runtime_data", None)]
+    if not entries:
+        raise ServiceValidationError("Lose It! is not set up")
+    return entries[0].runtime_data
+
+
+async def _run(call: ServiceCall, make_plan) -> ServiceResponse:
+    from .api import LoseItDataError, LoseItError
+    from .writer import bundle, find_entry, read_message
+
+    coordinator = _coordinator(call.hass)
+    await coordinator.async_refresh()  # always plan from a fresh copy
+    if coordinator.raw is None:
+        raise ServiceValidationError("No Lose It! data downloaded yet")
+    try:
+        plan = await call.hass.async_add_executor_job(make_plan, coordinator.raw)
+    except LoseItDataError as err:
+        raise ServiceValidationError(str(err)) from err
+    out: dict[str, Any] = {"action": plan.action, **plan.preview}
+    if not call.data.get("confirm"):
+        out["sent"] = False
+        out["note"] = "Preview only. Call again with confirm: true to write this to Lose It!."
+        return out
+    user_id = int(coordinator.client.tokens.user_id or 0)
+    try:
+        body = await coordinator.client.async_post_bundle(bundle(plan.transactions, user_id))
+    except LoseItError as err:
+        raise ServiceValidationError(f"Lose It! did not accept the change: {err}") from err
+    try:
+        acked = set(read_message(body).get(1, []))
+    except (ValueError, IndexError):
+        acked = set()
+    out["sent"] = True
+    out["acknowledged"] = all(t in acked for t in plan.txn_ids)
+    await coordinator.async_refresh()
+    raw = coordinator.raw
+    try:
+        now = await call.hass.async_add_executor_job(find_entry, raw, plan.entry_id)
+        out["now_in_lose_it"] = now.summary()
+    except LoseItDataError as err:
+        out["now_in_lose_it"] = str(err)
+    return out
+
+
+async def _fix_entry(call: ServiceCall) -> ServiceResponse:
+    from .writer import plan_fix
+
+    changes = {k: call.data[k] for k in NUTRIENT_KEYS if k in call.data}
+    if not changes:
+        raise ServiceValidationError("Give at least one nutrient to change")
+    return await _run(call, lambda raw: plan_fix(raw, call.data["entry_id"], changes))
+
+
+async def _delete_entry(call: ServiceCall) -> ServiceResponse:
+    from .writer import plan_delete
+
+    return await _run(call, lambda raw: plan_delete(raw, call.data["entry_id"]))
+
+
+async def _log_food(call: ServiceCall) -> ServiceResponse:
+    from .writer import plan_add
+
+    day = call.data.get("date") or dt_util.now().date()
+    nutrients = {k: call.data[k] for k in NUTRIENT_KEYS if k in call.data}
+    return await _run(
+        call, lambda raw: plan_add(raw, day, MEAL_IDS[call.data["meal"]], call.data["name"], nutrients)
+    )
+
+
+def async_setup_write_services(hass: HomeAssistant) -> None:
+    """Register the write services (preview unless confirm: true)."""
+    if hass.services.has_service(DOMAIN, "fix_entry"):
+        return
+    for name, handler, schema in (
+        ("fix_entry", _fix_entry, FIX_SCHEMA),
+        ("delete_entry", _delete_entry, DELETE_SCHEMA),
+        ("log_food", _log_food, LOG_SCHEMA),
+    ):
+        hass.services.async_register(DOMAIN, name, handler, schema=schema, supports_response=SupportsResponse.ONLY)
