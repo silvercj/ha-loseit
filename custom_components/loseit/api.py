@@ -428,11 +428,16 @@ def parse_database(raw: bytes, today: date, history_days: int) -> LoseItData:
             totals = days.get(day)
             if totals is None:
                 continue
-            nutrients = {k: float(row[f"n_{k}"] or 0.0) for k in nutrient_cols}
+            # Lose It! stores -1 for "not given on this food"; skip those, never subtract.
+            nutrients = {
+                k: float(v)
+                for k in nutrient_cols
+                if isinstance(v := row[f"n_{k}"], (int, float)) and v >= 0
+            }
             for k, v in nutrients.items():
                 totals.nutrients[k] += v
             meal = MEALS.get(row["meal"], f"meal_{row['meal']}") if row["meal"] is not None else "unknown"
-            totals.meals[meal] = totals.meals.get(meal, 0.0) + nutrients["calories"]
+            totals.meals[meal] = totals.meals.get(meal, 0.0) + nutrients.get("calories", 0.0)
             qty = row["qty"]
             unit = row["unit"]
             if row["unit_plural"] and isinstance(qty, (int, float)) and qty != 1:

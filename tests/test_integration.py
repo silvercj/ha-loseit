@@ -62,6 +62,7 @@ def make_db(today: date) -> bytes:
             (b"e3", b"wrap", 2, 999, 9, 9, 9, 0, 5, "Each", "Each", 1, t, 1, 2, stamp),  # deleted
             (b"e4", b"wrap", 1, 506, 10, 50, 61, 5, 27, "Serving", "Servings", 2, y, 0, 0, stamp),
             (b"e5", b"skyr", 0, 50, 0, 5, 5, 0, 8, "Gram", "Grams", 1, t - 30, 0, 0, stamp),  # old
+            (b"e6", b"wrap", 3, 50, -1, -1, -1, -1, 5, "Each", "Each", 1, t, 0, 3, stamp),  # vodka: macros unknown
         ],
     )
     con.executemany(
@@ -77,13 +78,14 @@ def make_db(today: date) -> bytes:
 def test_parse_totals():
     today = date(2026, 11, 29)
     data = parse_database(make_db(today), today, 14)
-    assert data.today.calories == 394
-    assert data.today.nutrients["protein"] == 56
-    assert data.today.meals == {"breakfast": 94, "dinner": 300}
-    assert [f.name for f in data.today.foods] == ["Vanilla Skyr", "Quorn Pieces"]
+    assert data.today.calories == 444
+    assert data.today.nutrients["protein"] == 56  # the -1 "unknown" is ignored
+    assert data.today.meals == {"breakfast": 94, "dinner": 300, "snacks": 50}
+    assert [f.name for f in data.today.foods] == ["Vanilla Skyr", "Quorn Pieces", "Protein Wrap"]
+    assert "protein" not in data.today.foods[2].as_dict()
     assert data.today.foods[0].unit == "Grams" and data.today.foods[0].brand == "Arla"
     assert data.today.budget == 1640 and data.today.exercise == 210
-    assert data.today.remaining == 1640 + 210 - 394
+    assert data.today.remaining == 1640 + 210 - 444
     assert data.yesterday.calories == 506 and data.yesterday.nutrients["protein"] == 61
     assert len(data.history) == 14 and data.history[-1].day == today
     assert "fiber" in data.nutrients_available and "sodium" not in data.nutrients_available
@@ -150,9 +152,9 @@ async def test_sensors(hass: HomeAssistant, aioclient_mock) -> None:
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert hass.states.get("sensor.lose_it_calories_today").state == "394"
+    assert hass.states.get("sensor.lose_it_calories_today").state == "444"
     assert hass.states.get("sensor.lose_it_protein_today").state == "56.0"
-    assert hass.states.get("sensor.lose_it_calories_remaining_today").state == str(1640 + 210 - 394)
+    assert hass.states.get("sensor.lose_it_calories_remaining_today").state == str(1640 + 210 - 444)
     assert hass.states.get("sensor.lose_it_calories_yesterday").state == "506"
     assert hass.states.get("sensor.lose_it_protein_yesterday").state == "61.0"
     attrs = hass.states.get("sensor.lose_it_calories_today").attributes
